@@ -214,6 +214,10 @@ class CameraLinkPanel:
         if opened or self.utility.does_tab_exist(tab):
             return "Live Link opened."
         cfg = self.config
+        if cfg.protocol == link.PROTOCOL_OPENTRACKIO:
+            return ("Open Window > Virtual Production > Live Link. Add an OpenTrackIO Source (%s, Subject Name \"%s\") if needed."
+                    % ("Multicast " + link.multicast_group(cfg.camera_id) if cfg.otio_multicast else "Unicast port %d" % cfg.otio_port,
+                       link.otio_subject(cfg.camera_id)))
         return ("Open Window > Virtual Production > Live Link. Add a LiveLinkFreeD Source at %s:%d if needed."
                 % (cfg.freed_ip, cfg.freed_port))
 
@@ -261,6 +265,8 @@ class CameraLinkPanel:
         subprocess.run(command, input=data, check=True, timeout=2, **options)
         return "Phone setup values copied."
 
+    PROTOCOLS = ("FreeD", "OpenTrackIO")
+
     def new_input(self, parent, title, value):
         self.label(parent, title, MUTED)
         field = self.create(unreal.EditableTextBox)
@@ -273,7 +279,18 @@ class CameraLinkPanel:
         row = self.row(connection)
         first = self.add(row, self.create(unreal.VerticalBox), fill=True)
         second = self.add(row, self.create(unreal.VerticalBox), fill=True)
-        self.freed_port = self.new_input(first, "FreeD port", cfg.freed_port)
+        self.label(first, "Live Link source", MUTED)
+        self.protocol = self.create(unreal.ComboBoxString)
+        for choice in self.PROTOCOLS:
+            self.protocol.add_option(choice)
+        self.protocol.set_selected_option(self.PROTOCOLS[1] if cfg.protocol == link.PROTOCOL_OPENTRACKIO else self.PROTOCOLS[0])
+        self.add(first, self.protocol)
+        self.freed_port = self.new_input(first, "Source UDP port", link.stream_port(cfg))
+        self.otio_multicast = self.create(unreal.CheckBox)
+        self.otio_multicast.set_is_checked(cfg.otio_multicast)
+        multicast = self.row(first)
+        self.add(multicast, self.otio_multicast)
+        self.label(multicast, "OpenTrackIO multicast (239.135.1.<Camera ID>)")
         self.camera_id = self.new_input(second, "Camera ID", cfg.camera_id)
         self.osc_port = self.new_input(first, "OSC command port", cfg.osc_port)
         check = self.row(connection)
@@ -307,10 +324,14 @@ class CameraLinkPanel:
 
     def apply_settings(self):
         fields = (self.freed_port, self.osc_port, self.camera_id, self.phone_ip, self.link_port)
-        link.apply_panel_settings(*(str(field.get_text()) for field in fields), self.auto.is_checked())
+        protocol = (link.PROTOCOL_OPENTRACKIO if str(self.protocol.get_selected_option()) == self.PROTOCOLS[1]
+                    else link.PROTOCOL_FREED)
+        link.apply_panel_settings(*(str(field.get_text()) for field in fields), self.auto.is_checked(),
+                                  protocol=protocol, multicast=self.otio_multicast.is_checked())
         self.config = link.load_settings()[0]
         self.source_ids = None
-        return "Settings applied. If the FreeD port changed, match it in Unreal Live Link and on the phone."
+        return ("Settings applied. If the source, its port or the Camera ID changed, add the matching source in Unreal "
+                "Live Link (+ Source) and match the phone.")
 
     def build_markers(self):
         page = self.page()
@@ -485,7 +506,7 @@ class CameraLinkPanel:
         cfg = self.config
         if force or self.source_ids is None or self.active == 0:
             try:
-                self.source_ids = link.freed_source_ids(cfg.freed_port, self.source_probe)
+                self.source_ids = link.source_ids(cfg, self.source_probe)
             except Exception:
                 self.source_ids = None
         library = unreal.LiveLinkBlueprintLibrary
@@ -502,19 +523,20 @@ class CameraLinkPanel:
         if connected:
             status, ink = "Receiving frames", GREEN
         elif self.source_ids:
-            status, ink = "Waiting for frames" if query is not None and state_type is not None else "FreeD configured", AMBER
+            status, ink = "Waiting for frames" if query is not None and state_type is not None else "%s configured" % link.source_name(cfg), AMBER
         elif self.source_ids is None:
             status, ink = "Source status unavailable", MUTED
         else:
-            status, ink = "FreeD source needed", AMBER
+            status, ink = "%s source needed" % link.source_name(cfg), AMBER
         self.text(self.overall, status)
         self.overall.set_color_and_opacity(unreal.SlateColor(specified_color=color(ink)))
 
         listener = getattr(link._get_state(), "listener", None)
         if self.active == 0:
             source = ("Source status unavailable" if self.source_ids is None else
-                      "FreeD source configured" if self.source_ids else "FreeD source required")
-            self.text(self.source_status, "%s · UDP %d" % (source, cfg.freed_port))
+                      "%s source configured" % link.source_name(cfg) if self.source_ids
+                      else "%s source required" % link.source_name(cfg))
+            self.text(self.source_status, "%s · UDP %d" % (source, link.stream_port(cfg)))
             rig = self.rig_actor()
             ready = self.rig_bound(rig)
             self.text(self.rig_status, "%s · Camera %d" % (
@@ -522,8 +544,12 @@ class CameraLinkPanel:
             self.text(self.rig_button.get_content(), "Select Rig" if ready else "Bind Camera Rig" if rig else "Create Camera Rig")
             self.text(self.listener_status, "Listening · UDP %d" % listener.port if listener else "Stopped")
             self.text(self.listener_button.get_content(), "Stop Listener" if listener else "Start Listener")
-            self.text(self.phone_values, "Protocol: FreeD\nUnreal PC address: %s\nFreeD port: %d\nCamera ID: %d\nOSC port: %d"
-                      % (self.pc_address, cfg.freed_port, cfg.camera_id, cfg.osc_port))
+            if cfg.protocol == link.PROTOCOL_OPENTRACKIO and cfg.otio_multicast:
+                self.text(self.phone_values, "Protocol: OpenTrackIO\nSend mode: Multicast\nTarget IP: %s\nPort: %d\nCamera ID: %d\nOSC port: %d"
+                          % (link.multicast_group(cfg.camera_id), link.DEFAULT_OTIO_PORT, cfg.camera_id, cfg.osc_port))
+            else:
+                self.text(self.phone_values, "Protocol: %s\nUnreal PC address: %s\nPort: %d\nCamera ID: %d\nOSC port: %d"
+                          % (link.source_name(cfg), self.pc_address, link.stream_port(cfg), cfg.camera_id, cfg.osc_port))
         elif self.active == 1:
             self.refresh_markers()
         elif self.diagnostics_body.get_visibility() != unreal.SlateVisibility.COLLAPSED:

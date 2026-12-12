@@ -8,11 +8,11 @@ Needs only the built-in **Python Editor Script Plugin**; the script enables the 
 
 What it does, in order (each step reports what it did and is safe to run again):
 
-1. Checks the plugins (Live Link, Live Link Camera, Live Link FreeD). If one is off it turns it on in the project file and asks you to
+1. Checks the plugins (Live Link, Live Link Camera, and Live Link FreeD or Live Link OpenTrackIO, whichever protocol is chosen). If one is off it turns it on in the project file and asks you to
    restart the editor once.
-2. Adds a **Live Link FreeD source** listening on the FreeD port, if there is not one already.
+2. Adds a **Live Link FreeD source** listening on the FreeD port (or, with ``--protocol opentrackio``, an **OpenTrackIO source**), if there is not one already.
 3. Builds a **camera rig** in the open level: a ``LiveTracker_Origin`` target point and a ``LiveTracker_Camera`` Cine
-   Camera Actor under it, with a Live Link Component Controller pointed at the FreeD subject ("Camera <id>").
+   Camera Actor under it, with a Live Link Component Controller pointed at the FreeD / OpenTrackIO subject ("Camera <id>").
 4. Starts a **command listener** for the phone's OSC buttons (``/livetracker/cmd``): play, stop, record, go to
    start / end, step. Custom button text can be handled with :func:`register_command`.
 5. Optionally (``--phone-ip``) starts a **marker sender**: every actor tagged ``TrackerMarker`` is sent to the phone's
@@ -69,6 +69,9 @@ __all__ = [
 # --------------------------------------------------------------------------------------------------------------------
 
 DEFAULT_FREED_PORT = 40000          # Unreal's own default for the FreeD source
+DEFAULT_OTIO_PORT = 55555           # the OpenTrackIO spec's port (multicast, and the phone's default for unicast)
+PROTOCOL_FREED = "freed"
+PROTOCOL_OPENTRACKIO = "opentrackio"
 DEFAULT_OSC_PORT = 8000             # the phone's Settings > Stream > OSC port
 DEFAULT_LINK_PORT = 4001            # the phone's marker link port
 DEFAULT_CAMERA_ID = 1
@@ -88,6 +91,9 @@ _MAX_MARKERS = 16                   # the phone ignores a seventeenth
 class Config:
     freed_ip: str = "0.0.0.0"
     freed_port: int = DEFAULT_FREED_PORT
+    protocol: str = PROTOCOL_FREED  # which Live Link source feeds the camera: "freed" or "opentrackio"
+    otio_port: int = DEFAULT_OTIO_PORT
+    otio_multicast: bool = False    # OpenTrackIO: join 239.135.1.<camera id> instead of listening for unicast
     osc_ip: str = "0.0.0.0"
     osc_port: int = DEFAULT_OSC_PORT
     camera_id: int = DEFAULT_CAMERA_ID
@@ -538,8 +544,28 @@ def lan_address() -> str:
         probe.close()
 
 
-# Live Link (the client), Live Link Camera (the controller that drives a Cine Camera) and Live Link FreeD (the source).
+# Live Link (the client), Live Link Camera (the controller that drives a Cine Camera) and the source plugin:
+# Live Link FreeD, or Live Link OpenTrackIO (Unreal 5.6 and newer; it needs Live Link Lens, which the engine turns on).
 _REQUIRED_PLUGINS = ("LiveLink", "LiveLinkCamera", "LiveLinkFreeD")
+_REQUIRED_PLUGINS_OTIO = ("LiveLink", "LiveLinkCamera", "LiveLinkOpenTrackIO")
+
+
+def required_plugins(cfg: "Config") -> Tuple[str, ...]:
+    return _REQUIRED_PLUGINS_OTIO if cfg.protocol == PROTOCOL_OPENTRACKIO else _REQUIRED_PLUGINS
+
+
+def source_name(cfg: "Config") -> str:
+    return "OpenTrackIO" if cfg.protocol == PROTOCOL_OPENTRACKIO else "FreeD"
+
+
+def stream_port(cfg: "Config") -> int:
+    """The UDP port the phone sends to for the chosen protocol."""
+    return cfg.otio_port if cfg.protocol == PROTOCOL_OPENTRACKIO else cfg.freed_port
+
+
+def multicast_group(camera_id: int) -> str:
+    """The OpenTrackIO spec's group for a source number (the phone's Camera ID)."""
+    return "239.135.1.%d" % camera_id
 
 
 def enable_plugins_in_project(project_file: str, plugins: Iterable[str] = _REQUIRED_PLUGINS) -> List[str]:
@@ -571,12 +597,15 @@ def enable_plugins_in_project(project_file: str, plugins: Iterable[str] = _REQUI
 
 _FACTORY_PATH = "/Script/LiveLinkFreeD.LiveLinkFreeDSourceFactory"
 _SETTINGS_PATH = "/Script/LiveLinkFreeD.LiveLinkFreeDSourceSettings"
+_OTIO_FACTORY_PATH = "/Script/LiveLinkOpenTrackIO.LiveLinkOpenTrackIOSourceFactory"
+_OTIO_SETTINGS_PATH = "/Script/LiveLinkOpenTrackIO.LiveLinkOpenTrackIOSourceSettings"
 _CAMERA_CONTROLLER_PATH = "/Script/LiveLinkCamera.LiveLinkCameraController"
 
 
-def _plugins_ready() -> bool:
+def _plugins_ready(protocol: str = PROTOCOL_FREED) -> bool:
+    factory = _OTIO_FACTORY_PATH if protocol == PROTOCOL_OPENTRACKIO else _FACTORY_PATH
     try:
-        return (bool(unreal.load_class(None, _FACTORY_PATH)) and bool(unreal.load_class(None, _CAMERA_CONTROLLER_PATH))
+        return (bool(unreal.load_class(None, factory)) and bool(unreal.load_class(None, _CAMERA_CONTROLLER_PATH))
                 and hasattr(unreal, "LiveLinkComponentController"))
     except Exception:
         return False
@@ -626,6 +655,72 @@ def ensure_freed_source(ip: str, port: int) -> str:
     if not preset.add_to_client() or not _has_freed_source(port):
         raise RuntimeError("Live Link refused the source")
     return "added a FreeD source on %s:%d" % (ip, port)
+
+
+def otio_subject(camera_id: int) -> str:
+    """The Live Link subject the rig follows. The OpenTrackIO source is given this name instead of "Auto" (which would
+    name it after the phone's camera label and source number), so the rig and the panel find it as for FreeD."""
+    return "Camera %d" % camera_id
+
+
+def _otio_connection_string(camera_id: int, port: int, multicast: bool) -> str:
+    """The text Unreal's own source dialog stores for FLiveLinkOpenTrackIOConnectionSettings."""
+    return ('(SubjectName="%s",Protocol=%s,MulticastGroup="%s",MulticastPort=%d,LocalInterface="0.0.0.0",UnicastPort=%d)'
+            % (otio_subject(camera_id), "Multicast" if multicast else "Unicast", multicast_group(camera_id),
+               DEFAULT_OTIO_PORT if multicast else port, port))
+
+
+def otio_source_ids(port: int, camera_id: int, multicast: bool, probe=None) -> set:
+    """Guids of OpenTrackIO sources that already listen the way this setup wants."""
+    probe = unreal.new_object(unreal.LiveLinkPreset) if probe is None else probe
+    probe.build_from_client()
+    matches = set()
+    kind = "Multicast" if multicast else "Unicast"
+    for source in probe.get_editor_property("sources"):
+        settings = source.get_editor_property("settings")
+        if settings is None or settings.get_class().get_name() != "LiveLinkOpenTrackIOSourceSettings":
+            continue
+        text = settings.get_editor_property("connection_string")
+        wanted = (re.search(r"\bProtocol\s*=\s*%s\b" % kind, text) is not None
+                  and re.search(r"\bUnicastPort\s*=\s*%d\b" % port, text) is not None) if not multicast else (
+            re.search(r"\bProtocol\s*=\s*Multicast\b", text) is not None
+            and re.search(r'\bMulticastGroup\s*=\s*"%s"' % re.escape(multicast_group(camera_id)), text) is not None)
+        if wanted:
+            matches.add(str(source.get_editor_property("guid")))
+    return matches
+
+
+def ensure_opentrackio_source(camera_id: int, port: int, multicast: bool) -> str:
+    """Find the OpenTrackIO source, or create it when running a headless commandlet."""
+    where = "multicast %s:%d" % (multicast_group(camera_id), DEFAULT_OTIO_PORT) if multicast else "unicast port %d" % port
+    if otio_source_ids(port, camera_id, multicast):
+        return "OpenTrackIO source already configured (%s)" % where
+    if not _is_commandlet():
+        raise RuntimeError("In Live Link, choose + Source > OpenTrackIO Source, set Protocol %s, %s, and Subject Name \"%s\"."
+                           % ("Multicast" if multicast else "Unicast",
+                              "group %s" % multicast_group(camera_id) if multicast else "Unicast Port %d" % port,
+                              otio_subject(camera_id)))
+    preset = unreal.new_object(unreal.LiveLinkPreset)
+    settings = unreal.new_object(unreal.load_class(None, _OTIO_SETTINGS_PATH), outer=preset)
+    settings.set_editor_property("connection_string", _otio_connection_string(camera_id, port, multicast))
+    path = settings.get_path_name()
+    _console("Set LiveLinkOpenTrackIOSourceSettings Factory %s" % _OTIO_FACTORY_PATH)
+    _console("Set LiveLinkPreset Sources ((Guid=%s,Settings=LiveLinkOpenTrackIOSourceSettings'%s'))" % (_new_guid_text(), path))
+    if not preset.add_to_client() or not otio_source_ids(port, camera_id, multicast):
+        raise RuntimeError("Live Link refused the source")
+    return "added an OpenTrackIO source (%s)" % where
+
+
+def ensure_source(cfg: "Config") -> str:
+    if cfg.protocol == PROTOCOL_OPENTRACKIO:
+        return ensure_opentrackio_source(cfg.camera_id, cfg.otio_port, cfg.otio_multicast)
+    return ensure_freed_source(cfg.freed_ip, cfg.freed_port)
+
+
+def source_ids(cfg: "Config", probe=None) -> set:
+    if cfg.protocol == PROTOCOL_OPENTRACKIO:
+        return otio_source_ids(cfg.otio_port, cfg.camera_id, cfg.otio_multicast, probe)
+    return freed_source_ids(cfg.freed_port, probe)
 
 
 def _new_guid_text() -> str:
@@ -1053,21 +1148,22 @@ def start(cfg: Optional[Config] = None, *, listen: bool = True) -> List[str]:
     stop()  # a re-run replaces the previous listener instead of fighting it for the port
 
     # 1. Plugins ------------------------------------------------------------------------------------------------
-    if not _plugins_ready():
+    name = source_name(cfg)
+    if not _plugins_ready(cfg.protocol):
         project = unreal.Paths.get_project_file_path()
         if cfg.edit_project and project and os.path.exists(project):
-            changed = enable_plugins_in_project(project)
+            changed = enable_plugins_in_project(project, required_plugins(cfg))
             say("Plugins were off. Enabled %s in %s (a .bak copy was kept)." % (", ".join(changed) or "(already listed)", os.path.basename(project)))
         else:
-            say("Plugins Live Link, Live Link Camera and Live Link FreeD are off. Enable them in Edit > Plugins.")
+            say("Plugins Live Link, Live Link Camera and Live Link %s are off. Enable them in Edit > Plugins." % name)
         say("RESTART THE EDITOR, then run this script again.")
         return report
-    say("Plugins: Live Link, Live Link Camera and Live Link FreeD are on.")
+    say("Plugins: Live Link, Live Link Camera and Live Link %s are on." % name)
 
-    # 2. FreeD source -------------------------------------------------------------------------------------------
+    # 2. Live Link source (FreeD or OpenTrackIO) -------------------------------------------------------------------------------------------
     if cfg.build_source:
         try:
-            say("Live Link: " + ensure_freed_source(cfg.freed_ip, cfg.freed_port))
+            say("Live Link: " + ensure_source(cfg))
         except Exception as exc:
             say("Live Link source unavailable: %s" % exc)
 
@@ -1102,8 +1198,12 @@ def start(cfg: Optional[Config] = None, *, listen: bool = True) -> List[str]:
 
     # What to type on the phone -----------------------------------------------------------------------------------
     ip = lan_address()
-    say("On the phone (Settings > Stream): Protocol FreeD, Target IP %s, Port %d, Camera ID %d, OSC port %d."
-        % (ip, cfg.freed_port, cfg.camera_id, cfg.osc_port))
+    if cfg.protocol == PROTOCOL_OPENTRACKIO and cfg.otio_multicast:
+        say("On the phone (Settings > Stream): Protocol OpenTrackIO, Send mode Multicast, Target IP %s, Port %d, Camera ID %d, OSC port %d."
+            % (multicast_group(cfg.camera_id), DEFAULT_OTIO_PORT, cfg.camera_id, cfg.osc_port))
+    else:
+        say("On the phone (Settings > Stream): Protocol %s, Target IP %s, Port %d, Camera ID %d, OSC port %d."
+            % (name, ip, stream_port(cfg), cfg.camera_id, cfg.osc_port))
     if not cfg.phone_ip:
         say("Markers are off. Re-run with --phone-ip <the phone's address> and turn on Settings > Stream > Scene link.")
     return report
@@ -1221,7 +1321,9 @@ def set_command_listener(enabled: bool) -> None:
 
 
 def apply_panel_settings(freed_port: str, osc_port: str, camera_id: str,
-                         phone_ip: str, link_port: str, auto_start: bool) -> None:
+                         phone_ip: str, link_port: str, auto_start: bool,
+                         protocol: str = "", multicast: Optional[bool] = None) -> None:
+    """``freed_port`` is the stream port of the chosen protocol: the FreeD port, or the OpenTrackIO unicast port."""
     def number(value: str, label: str, minimum: int, maximum: int) -> int:
         value = value.strip()
         if not re.fullmatch(r"[0-9]{1,5}", value) or not minimum <= int(value) <= maximum:
@@ -1229,9 +1331,18 @@ def apply_panel_settings(freed_port: str, osc_port: str, camera_id: str,
         return int(value)
 
     address, port = _marker_endpoint(phone_ip, link_port)
-    changes = dict(freed_port=number(freed_port, "a FreeD port", 1, 65535),
-                   osc_port=number(osc_port, "an OSC command port", 1, 65535),
+    protocol = protocol or load_settings()[0].protocol
+    if protocol not in (PROTOCOL_FREED, PROTOCOL_OPENTRACKIO):
+        raise ValueError("Choose FreeD or OpenTrackIO.")
+    stream = number(freed_port, "a %s port" % ("UDP" if protocol == PROTOCOL_OPENTRACKIO else "FreeD"), 1, 65535)
+    changes = dict(protocol=protocol, osc_port=number(osc_port, "an OSC command port", 1, 65535),
                    camera_id=number(camera_id, "a camera ID", 0, 255), phone_ip=address, link_port=port)
+    if protocol == PROTOCOL_OPENTRACKIO:
+        changes["otio_port"] = stream
+        if multicast is not None:
+            changes["otio_multicast"] = bool(multicast)
+    else:
+        changes["freed_port"] = stream
     saved = replace(load_settings()[0], **changes)
     state = _get_state() or _State(cfg=saved)
     live = replace(state.cfg, **changes)
@@ -1543,6 +1654,9 @@ def _parse(argv: Sequence[str], base: Optional[Config] = None) -> Tuple[Config, 
     """Options override ``base`` (the settings file in the editor; the built-in defaults otherwise)."""
     parser = argparse.ArgumentParser(prog="livetracker_setup.py", description="Camera Motion Link setup for Unreal Engine")
     parser.add_argument("--freed-port", type=int)
+    parser.add_argument("--protocol", choices=(PROTOCOL_FREED, PROTOCOL_OPENTRACKIO), help="the Live Link source to set up")
+    parser.add_argument("--otio-port", type=int, help="OpenTrackIO unicast port (default 55555)")
+    parser.add_argument("--otio-multicast", action="store_true", help="OpenTrackIO: join 239.135.1.<camera id>")
     parser.add_argument("--freed-ip", help="address the FreeD source listens on (0.0.0.0 = any)")
     parser.add_argument("--osc-port", type=int, help="the phone's OSC port (button commands)")
     parser.add_argument("--osc-ip")
@@ -1557,10 +1671,12 @@ def _parse(argv: Sequence[str], base: Optional[Config] = None) -> Tuple[Config, 
     # Unknown options are ignored, so an old command line with --space-scale (the setting is gone: markers do not use it) still runs.
     args, _unknown = parser.parse_known_args(list(argv))
     cfg = base or Config()
-    for name in ("freed_ip", "freed_port", "osc_ip", "osc_port", "camera_id", "phone_ip", "link_port"):
+    for name in ("protocol", "otio_port", "freed_ip", "freed_port", "osc_ip", "osc_port", "camera_id", "phone_ip", "link_port"):
         value = getattr(args, name)
         if value is not None:
             setattr(cfg, name, value)
+    if args.otio_multicast:
+        cfg.otio_multicast = True
     if args.no_edit_project:
         cfg.edit_project = False
     if args.allow_throttle:
