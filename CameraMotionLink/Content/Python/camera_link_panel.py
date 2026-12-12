@@ -326,7 +326,11 @@ class CameraLinkPanel:
         fields = (self.freed_port, self.osc_port, self.camera_id, self.phone_ip, self.link_port)
         protocol = (link.PROTOCOL_OPENTRACKIO if str(self.protocol.get_selected_option()) == self.PROTOCOLS[1]
                     else link.PROTOCOL_FREED)
-        link.apply_panel_settings(*(str(field.get_text()) for field in fields), self.auto.is_checked(),
+        values = [str(field.get_text()) for field in fields]
+        if protocol != self.config.protocol and values[0].strip() == str(link.stream_port(self.config)):
+            # The port box still holds the other source's port: switching the source brings its own saved port.
+            values[0] = str(self.config.otio_port if protocol == link.PROTOCOL_OPENTRACKIO else self.config.freed_port)
+        link.apply_panel_settings(*values, self.auto.is_checked(),
                                   protocol=protocol, multicast=self.otio_multicast.is_checked())
         self.config = link.load_settings()[0]
         self.source_ids = None

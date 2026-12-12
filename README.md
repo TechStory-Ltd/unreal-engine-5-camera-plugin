@@ -2,9 +2,9 @@
 
 Drive an Unreal Engine Cine Camera live from your phone with the **[Camera Motion Studio](https://play.google.com/store/apps/details?id=com.techstory.livetracker)** Android app.
 
-The plugin adds a dockable editor panel for creating a camera rig, checking the Live Link connection, and managing scene markers. Live Link FreeD carries camera position, rotation, and lens data. OSC lets you control Sequencer and Take Recorder from the phone and send Unreal actors back to the app as markers.
+The plugin adds a dockable editor panel for creating a camera rig, checking the Live Link connection, and managing scene markers. Live Link OpenTrackIO (Unreal Engine 5.6 or newer) or Live Link FreeD carries camera position, rotation, and lens data; choose one in the plugin's **Settings** tab. OSC lets you control Sequencer and Take Recorder from the phone and send Unreal actors back to the app as markers.
 
-- Unreal Engine 5 editor. Plugin startup and simulated connections were tested in UE 5.5 and 5.8, and the dockable panel was exercised in UE 5.5.
+- Unreal Engine 5 editor. OpenTrackIO needs 5.6 or newer (its Live Link plugin is Beta); FreeD works on older versions. Plugin startup and simulated connections were tested in UE 5.5 and 5.8, and the dockable panel was exercised in UE 5.5.
 - Camera Motion Studio on an Android phone connected to the same local network as the Unreal workstation.
 - Content-only plugin with Python scripts. No C++ build is required.
 
@@ -24,7 +24,7 @@ The plugin adds a dockable editor panel for creating a camera rig, checking the 
 
 1. Download this repository with **Code > Download ZIP** and extract it.
 2. Copy the extracted `CameraMotionLink` folder into your Unreal project's `Plugins` folder. Create `Plugins` if needed. The resulting path should be `YourProject/Plugins/CameraMotionLink/CameraMotionLink.uplugin`.
-3. Open or restart the Unreal Editor. Check that **Camera Motion Link** is enabled under **Edit > Plugins**. The plugin declares its dependencies on Python Editor Script Plugin, Live Link, Live Link Camera, and Live Link FreeD.
+3. Open or restart the Unreal Editor. Check that **Camera Motion Link** is enabled under **Edit > Plugins**. The plugin declares its dependencies on Python Editor Script Plugin, Live Link, Live Link Camera, and Live Link FreeD or Live Link OpenTrackIO, whichever source you choose in **Settings**.
 
    ![Camera Motion Link enabled in the Unreal Plugins browser](images/plugins.png)
 
@@ -34,25 +34,27 @@ The plugin adds a dockable editor panel for creating a camera rig, checking the 
 
 ## Connect the phone
 
-1. In Unreal, open **Window > Virtual Production > Live Link**. Choose **+ Source > LiveLinkFreeD Source**, enter `0.0.0.0` as the listen address, and use the FreeD port shown in the plugin's **Setup** tab. The default is **40000**. The screenshots show a project configured to use **4000**.
+1. In Unreal, open **Window > Virtual Production > Live Link** and add the source that matches the **Live Link source** chosen in the plugin's **Settings** tab (default FreeD).
+   - **OpenTrackIO** (5.6+): choose **+ Source > OpenTrackIO Source**. For **Unicast**, set the **Unicast Port** to the plugin's source port (default **55555**). For **Multicast**, set the **Multicast Group** to `239.135.1.<Camera ID>`. Set **Subject Name** to `Camera <Camera ID>` (for example `Camera 1`); with **Auto** the subject gets another name and the rig does not follow it.
+   - **FreeD**: choose **+ Source > LiveLinkFreeD Source**, enter `0.0.0.0` as the listen address, and use the FreeD port shown in the **Setup** tab. The default is **40000**. The screenshots show a project that uses port **4000**.
 2. In **Camera Motion Link > Setup**, click **Create Camera Rig**. This adds an origin and a Cine Camera for the selected Camera ID. The rig enables **Use Camera Range** on its Live Link camera controller. Move the rig's origin to place the start of the shot, then save the level.
 3. In Camera Motion Studio, open **Settings > Stream** and match these values. **Copy Values** in the plugin's Setup tab copies the Unreal-side connection details.
 
    | Phone setting | Value |
    | --- | --- |
-   | **Protocol** | FreeD |
-   | **Target IP** | The Unreal workstation's local network address |
-   | **Port** | Match the Unreal FreeD source and plugin settings. Default **40000** |
-   | **Camera ID** | Match the plugin. Default **1** |
+   | **Protocol** | OpenTrackIO or FreeD, as chosen in the plugin |
+   | **Target IP** | The Unreal workstation's local network address. For OpenTrackIO multicast, set **Send mode** to Multicast and use `239.135.1.<Camera ID>` |
+   | **Port** | Match the Unreal source and plugin settings. Default **55555** for OpenTrackIO, **40000** for FreeD |
+   | **Camera ID** | Match the plugin. Default **1** (OpenTrackIO allows 1 to 200) |
    | **OSC port** | Match the plugin's OSC command port. Default **8000** |
 
 4. Tap **Start Stream** on the phone. Look for the subject in the Live Link window and pilot the Cine Camera in the Unreal viewport. Move the phone and verify the camera follows. Calibrate zoom, focus, and iris in the app's lens settings before using those controls for a shot.
 
-To restore the FreeD source when the project opens, save it from **Live Link > Presets** and assign it under **Project Settings > Plugins > Live Link > Default Live Link Preset**.
+To restore the Live Link source when the project opens, save it from **Live Link > Presets** and assign it under **Project Settings > Plugins > Live Link > Default Live Link Preset**.
 
 ## Control Sequencer and record a take
 
-Use the app's Pro **OSC buttons** while the plugin's command listener is running. FreeD tracking and OSC commands use separate ports.
+Use the app's Pro **OSC buttons** while the plugin's command listener is running. Camera tracking (OpenTrackIO or FreeD) and OSC commands use separate ports.
 
 | Command | In Unreal |
 | --- | --- |
@@ -77,15 +79,15 @@ Select a marker to set its shape, colour, anchor, and size. Leave the size field
 
 ## Panel settings
 
-![The Settings tab showing FreeD, OSC, Camera ID, marker destination, and diagnostics](images/settings.png)
+![The Settings tab showing the Live Link source, OSC, Camera ID, marker destination, and diagnostics](images/settings.png)
 
 - **Setup** shows the Live Link source, camera rig, and OSC listener state. Use it to create or bind the rig and start or stop the listener.
 - **Markers** adds and removes scene markers and edits their properties and roles. You can send up to 16 markers.
-- **Settings** manages the FreeD port, Camera ID, OSC command port, listener auto-start, and marker destination. **Diagnostics** shows command activity. Project connection settings are stored in `Saved/LiveTracker/settings.json`.
+- **Settings** manages the Live Link source (FreeD or OpenTrackIO), its UDP port, OpenTrackIO multicast, Camera ID, OSC command port, listener auto-start, and marker destination. **Diagnostics** shows command activity. Project connection settings are stored in `Saved/LiveTracker/settings.json`.
 
 ## If nothing arrives
 
-- **No FreeD subject**. Check that the phone and computer are on the same network, the phone is streaming to the workstation's IP address, and the FreeD ports match in the app, the plugin, and Live Link. Allow Unreal to receive UDP on the local network through the firewall.
+- **No OpenTrackIO or FreeD subject**. Check that the phone and computer are on the same network, the phone is streaming to the workstation's IP address, and the ports match in the app, the plugin, and Live Link (OpenTrackIO: UDP 55555 unless you changed it, and the source's **Subject Name** is `Camera <Camera ID>`, not Auto). Allow Unreal to receive UDP on the local network through the firewall.
 - **Subject visible but the camera does not move**. Match the Camera ID in the app and plugin, then use **Bind Camera Rig** if the existing rig needs to follow a different subject.
 - **Phone buttons do nothing**. Check that the OSC listener is running, the OSC ports match, and the phone is sending the same Camera ID. Look in **Settings > Diagnostics** for incoming commands.
 - **No markers on the phone**. Check that **Accept a marker link** is enabled, the phone's current IP and marker port match the plugin, and you accepted the link prompt.
