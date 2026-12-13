@@ -2,6 +2,8 @@
 
 Drive an Unreal Engine Cine Camera live from your phone with the **[Camera Motion Studio](https://play.google.com/store/apps/details?id=com.techstory.livetracker)** Android app.
 
+![Camera Motion Link: an Unreal viewport, the OpenTrackIO source in Live Link and the phone app](images/overview.png)
+
 The plugin adds a dockable editor panel for creating a camera rig, checking the Live Link connection, and managing scene markers. Live Link OpenTrackIO (Unreal Engine 5.6 or newer) or Live Link FreeD carries camera position, rotation, and lens data; choose one in the plugin's **Settings** tab. OSC lets you control Sequencer and Take Recorder from the phone and send Unreal actors back to the app as markers.
 
 - Unreal Engine 5 editor. OpenTrackIO needs 5.6 or newer (its Live Link plugin is Beta); FreeD works on older versions. Plugin startup and simulated connections were tested in UE 5.5 and 5.8, and the dockable panel was exercised in UE 5.5.
@@ -37,6 +39,10 @@ The plugin adds a dockable editor panel for creating a camera rig, checking the 
 1. In Unreal, open **Window > Virtual Production > Live Link** and add the source that matches the **Live Link source** chosen in the plugin's **Settings** tab (default FreeD).
    - **OpenTrackIO** (5.6+): choose **+ Source > OpenTrackIO Source**. For **Unicast**, set the **Unicast Port** to the plugin's source port (default **55555**). For **Multicast**, set the **Multicast Group** to `239.135.1.<Camera ID>`. Set **Subject Name** to `Camera <Camera ID>` (for example `Camera 1`); with **Auto** the subject gets another name and the rig does not follow it.
    - **FreeD**: choose **+ Source > LiveLinkFreeD Source**, enter `0.0.0.0` as the listen address, and use the FreeD port shown in the **Setup** tab. The default is **40000**. The screenshots show a project that uses port **4000**.
+   ![The Live Link window with the OpenTrackIO source and its Camera Motion Studio subject receiving, next to the Unreal viewport](images/live-link-opentrackio.png)
+
+   This source was added with **Subject Name** on Auto, so its subject is named after the app. For the plugin's camera rig, set it to `Camera <Camera ID>`.
+
 2. In **Camera Motion Link > Setup**, click **Create Camera Rig**. This adds an origin and a Cine Camera for the selected Camera ID. The rig enables **Use Camera Range** on its Live Link camera controller. Move the rig's origin to place the start of the shot, then save the level.
 3. In Camera Motion Studio, open **Settings > Stream** and match these values. **Copy Values** in the plugin's Setup tab copies the Unreal-side connection details.
 
@@ -49,6 +55,10 @@ The plugin adds a dockable editor panel for creating a camera rig, checking the 
    | **OSC port** | Match the plugin's OSC command port. Default **8000** |
 
 4. Tap **Start Stream** on the phone. Look for the subject in the Live Link window and pilot the Cine Camera in the Unreal viewport. Move the phone and verify the camera follows. Calibrate zoom, focus, and iris in the app's lens settings before using those controls for a shot.
+
+![The phone in Fly mode, showing the Unreal picture returned by Pixel Streaming, with the live pose readout](images/phone-fly.png)
+
+The Unreal picture on the phone is optional. It needs Unreal's Pixel Streaming server and the app's **UE** viewfinder mode.
 
 To restore the Live Link source when the project opens, save it from **Live Link > Presets** and assign it under **Project Settings > Plugins > Live Link > Default Live Link Preset**.
 
@@ -74,6 +84,10 @@ Open the Level Sequence before sending playback commands. For recording, enable 
 4. Tap **Allow** on the phone when prompted, then open the app's **Scene** tab.
 
 ![The Markers tab with a selected actor, marker properties, and role controls](images/markers.png)
+
+On the phone, the actor appears on the **Scene** tab with its distance and the **Focus**, **Aim** and **Ref** roles. The **Lens** tab drives zoom, focus and iris.
+
+<img src="images/phone-scene-lens.png" alt="The app's Scene tab listing an Unreal actor as a marker, and its Lens tab with zoom, focus and iris controls" width="640">
 
 Select a marker to set its shape, colour, anchor, and size. Leave the size fields blank to use actor bounds. You can assign **Focus** to hold focus on the actor, **Aim** to point the camera toward it, or **Reference** to move the phone's camera with it. **Send Roles to Phone** reapplies the assignments from Unreal. Save the level to keep the marker settings.
 

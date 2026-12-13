@@ -3,7 +3,7 @@
 	"Version": 1,
 	"VersionName": "1.0",
 	"FriendlyName": "Camera Motion Link",
-	"Description": "Dockable editor panel for connecting Camera Motion Studio through Live Link FreeD, setting up the camera rig, receiving OSC commands, and sending scene markers to the phone.",
+	"Description": "Dockable editor panel for connecting Camera Motion Studio through Live Link OpenTrackIO or FreeD, setting up the camera rig, receiving OSC commands, and sending scene markers to the phone.",
 	"Category": "Virtual Production",
 	"CreatedBy": "TechStory LTD",
 	"CreatedByURL": "",
