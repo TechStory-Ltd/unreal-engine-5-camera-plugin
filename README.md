@@ -26,7 +26,9 @@ The plugin adds a dockable editor panel for creating a camera rig, checking the 
 
 1. Download this repository with **Code > Download ZIP** and extract it.
 2. Copy the extracted `CameraMotionLink` folder into your Unreal project's `Plugins` folder. Create `Plugins` if needed. The resulting path should be `YourProject/Plugins/CameraMotionLink/CameraMotionLink.uplugin`.
-3. Open or restart the Unreal Editor. Check that **Camera Motion Link** is enabled under **Edit > Plugins**. The plugin declares its dependencies on Python Editor Script Plugin, Live Link, Live Link Camera, and Live Link FreeD or Live Link OpenTrackIO, whichever source you choose in **Settings**.
+3. Open or restart the Unreal Editor. Check that **Camera Motion Link** is enabled under **Edit > Plugins**. Unreal turns on the plugins it needs with it: Python Editor Script Plugin, Live Link, Live Link Camera, and Live Link FreeD.
+
+   For **OpenTrackIO** (Unreal Engine 5.6 or newer), also enable **Live Link OpenTrackIO** yourself under **Edit > Plugins** and restart the editor.
 
    ![Camera Motion Link enabled in the Unreal Plugins browser](images/plugins.png)
 
