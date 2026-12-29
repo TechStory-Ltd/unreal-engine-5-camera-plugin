@@ -16,7 +16,7 @@ What it does, in order (each step reports what it did and is safe to run again):
 4. Starts a **command listener** for the phone's OSC buttons (``/livetracker/cmd``): play, stop, record, go to
    start / end, step. Custom button text can be handled with :func:`register_command`.
 5. Optionally (``--phone-ip``) starts a **marker sender**: every actor tagged ``TrackerMarker`` is sent to the phone's
-   marker link, in the phone's axes and units (see unreal/UNREAL_GUIDE.md, section 4).
+   marker link, in the phone's axes and units.
 
 The OSC traffic uses a plain Python UDP socket, so the OSC plugin is not needed in the editor. Everything that is
 not Unreal-specific (the OSC codec, the axis conversion, the de-duplication) is importable in plain Python and is
@@ -134,7 +134,7 @@ def _error(msg: str) -> None:
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# OSC 1.0 codec (just what the app speaks: i, f, h, s). See OSC_PROTOCOL.md section 2.5 and 10.
+# OSC 1.0 codec (just what the app speaks: i, f, h, s).
 # --------------------------------------------------------------------------------------------------------------------
 
 Arg = Tuple[str, object]   # (type tag, value) - 'i' int32, 'h' int64, 'f' float32, 's' string
@@ -311,7 +311,7 @@ class CommandListener:
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Markers: Unreal -> the phone's stream frame (OSC_PROTOCOL.md section 10.3)
+# Markers: Unreal -> the phone's stream frame
 # --------------------------------------------------------------------------------------------------------------------
 
 def unreal_to_wire(x_cm: float, y_cm: float, z_cm: float) -> Tuple[float, float, float]:
@@ -329,7 +329,7 @@ def wire_yaw(unreal_yaw_deg: float) -> float:
 
 SHAPES = {"point": 0, "box": 1, "sphere": 2, "capsule": 3}
 ANCHORS = {"base": 0, "centre": 1, "center": 1, "top": 2}
-ROLES = ("focus", "aim", "ref")      # TrackerRole:Focus / Aim / Ref (DEV_PLAN_SCENE_SYNC.md 21)
+ROLES = ("focus", "aim", "ref")      # TrackerRole:Focus / Aim / Ref
 TILT_LIMIT_DEG = 5.0                 # an actor tilted more than this is sent as the box round it in world axes, no heading
 
 
@@ -366,7 +366,7 @@ class Marker:
     height: float = 1.0     # metres, up from the base
     anchor: int = 1
     visible: bool = True
-    roles: Tuple[str, ...] = ()   # any of "focus", "aim", "ref" (OSC_PROTOCOL.md 10.10: one marker may hold several)
+    roles: Tuple[str, ...] = ()   # any of "focus", "aim", "ref" (one marker may hold several)
 
     def definition(self) -> bytes:
         return encode_message("/livetracker/marker/def", [
@@ -392,7 +392,7 @@ def bye_message() -> bytes:
 
 
 def roles_message(rev: int, focus: str = "", aim: str = "", ref: str = "", ref_follow: int = 0, look_at: int = -1) -> bytes:
-    """``/livetracker/marker/roles`` (OSC_PROTOCOL.md 10.10): the keys for Focus, Aim and Ref ("" for none), what the Ref passes
+    """``/livetracker/marker/roles``: the keys for Focus, Aim and Ref ("" for none), what the Ref passes
     on (0 position, 1 + heading) and the look-at (0..100, -1 the operator's). ``rev`` goes up on "Send roles to phone"."""
     return encode_message("/livetracker/marker/roles", [
         ("i", rev), ("s", focus), ("s", aim), ("s", ref), ("i", ref_follow), ("i", look_at),
@@ -1013,7 +1013,7 @@ class MarkerSender:
                 self._send(roles_message(_ROLES_REV[0], focus, aim, ref, follow_code(self.cfg.ref_follow),
                                          max(-1, min(100, int(self.cfg.look_at)))))
             elif self._empty_lists < _EMPTY_LIST_SENDS:
-                # The last marker was removed: the phone forgets a marker that is not in the list (OSC_PROTOCOL.md), so say
+                # The last marker was removed: the phone forgets a marker that is not in the list, so say
                 # "none" a few times (UDP may lose one) instead of leaving the old scene in its Live scene.
                 self._empty_lists += 1
                 self._send(marker_list_message([]))
